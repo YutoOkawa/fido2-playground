@@ -1,0 +1,32 @@
+# Secrets & environment variables
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+
+# PR workflow temporary file (overwritten in place, never tracked)
+.pr_body.md
+
+# Go build & test artifacts
+backend/*/bin/
+backend/*/auth-server
+backend/*/app-server
+*.exe
+*.test
+*.out
+coverage.html
+
+# Frontend dependencies & build artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+*.tsbuildinfo
+
+# Local data & OS / editor metadata
+.DS_Store
+.idea/
+.vscode/
+*.swp
+.data/
