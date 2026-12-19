@@ -9,16 +9,16 @@ import (
 	"fido2-playground/backend/auth-server/internal/usecase"
 )
 
-type stubReadinessChecker struct {
+type stubPinger struct {
 	err error
 }
 
-func (s stubReadinessChecker) CheckReadiness(_ context.Context) error {
+func (s stubPinger) Ping(_ context.Context) error {
 	return s.err
 }
 
-func TestHealthUseCase_Check_WhenReadinessSucceeds_ReturnsOKStatus(t *testing.T) {
-	uc := usecase.NewHealthUseCase(stubReadinessChecker{err: nil})
+func TestHealthUseCase_Check_WhenPingSucceeds_ReturnsOKStatus(t *testing.T) {
+	uc := usecase.NewHealthUseCase(stubPinger{err: nil})
 
 	status, err := uc.Check(context.Background())
 	if err != nil {
@@ -34,12 +34,12 @@ func TestHealthUseCase_Check_WhenReadinessSucceeds_ReturnsOKStatus(t *testing.T)
 	}
 }
 
-func TestHealthUseCase_Check_WhenReadinessFails_PropagatesError(t *testing.T) {
-	readinessErr := errors.New("[TEST] readiness check failed")
-	uc := usecase.NewHealthUseCase(stubReadinessChecker{err: readinessErr})
+func TestHealthUseCase_Check_WhenPingFails_PropagatesError(t *testing.T) {
+	pingErr := errors.New("[TEST] ping failed")
+	uc := usecase.NewHealthUseCase(stubPinger{err: pingErr})
 
 	_, err := uc.Check(context.Background())
-	if !errors.Is(err, readinessErr) {
-		t.Fatalf("expected propagated error %v, got %v", readinessErr, err)
+	if !errors.Is(err, pingErr) {
+		t.Fatalf("expected propagated error %v, got %v", pingErr, err)
 	}
 }

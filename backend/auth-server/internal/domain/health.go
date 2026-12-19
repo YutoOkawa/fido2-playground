@@ -7,8 +7,9 @@ type HealthStatus struct {
 	Service string // "auth-server"
 }
 
-type ReadinessChecker interface {
-	CheckReadiness(ctx context.Context) error
+// Pinger represents an external dependency whose reachability can be probed via Ping.
+type Pinger interface {
+	Ping(ctx context.Context) error
 }
 
 type HealthUseCase interface {

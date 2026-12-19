@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"fido2-playground/backend/auth-server/internal/config"
-	"fido2-playground/backend/auth-server/internal/infrastructure/health"
 	presentationhttp "fido2-playground/backend/auth-server/internal/presentation/http"
 	"fido2-playground/backend/auth-server/internal/usecase"
 )
@@ -21,6 +20,13 @@ const (
 	readHeaderTimeout = 5 * time.Second
 	shutdownTimeout   = 10 * time.Second
 )
+
+// temporaryPinger satisfies domain.Pinger until PostgreSQL pool injection is wired.
+type temporaryPinger struct{}
+
+func (temporaryPinger) Ping(_ context.Context) error {
+	return nil
+}
 
 func main() {
 	logger := log.New(os.Stderr, "[auth-server] ", log.LstdFlags)
@@ -31,8 +37,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	readinessChecker := health.NewStaticReadinessChecker()
-	healthUseCase := usecase.NewHealthUseCase(readinessChecker)
+	healthUseCase := usecase.NewHealthUseCase(temporaryPinger{})
 	router := presentationhttp.NewRouter(presentationhttp.RouterDeps{
 		HealthUseCase: healthUseCase,
 	})

@@ -31,7 +31,7 @@ describe('createHttpHealthGateway', () => {
           JSON.stringify({
             error: {
               code: 'service_unavailable',
-              message: 'Service readiness check failed',
+              message: 'Service health check failed',
             },
           }),
           { status: 503 }

@@ -9,15 +9,15 @@ import (
 const authServerServiceName = "auth-server"
 
 type healthUseCase struct {
-	checker domain.ReadinessChecker
+	pinger domain.Pinger
 }
 
-func NewHealthUseCase(checker domain.ReadinessChecker) domain.HealthUseCase {
-	return &healthUseCase{checker: checker}
+func NewHealthUseCase(pinger domain.Pinger) domain.HealthUseCase {
+	return &healthUseCase{pinger: pinger}
 }
 
 func (u *healthUseCase) Check(ctx context.Context) (domain.HealthStatus, error) {
-	if err := u.checker.CheckReadiness(ctx); err != nil {
+	if err := u.pinger.Ping(ctx); err != nil {
 		return domain.HealthStatus{}, err
 	}
 	return domain.HealthStatus{

@@ -67,7 +67,7 @@ func TestNewRouter_GetHealthz_WhenHealthy_Returns200AndStatusJSON(t *testing.T) 
 func TestNewRouter_GetHealthz_WhenUnhealthy_Returns503AndErrorJSON(t *testing.T) {
 	router := presentationhttp.NewRouter(presentationhttp.RouterDeps{
 		HealthUseCase: stubHealthUseCase{
-			err: errors.New("[TEST] readiness failure"),
+			err: errors.New("[TEST] health check failure"),
 		},
 	})
 
@@ -82,7 +82,7 @@ func TestNewRouter_GetHealthz_WhenUnhealthy_Returns503AndErrorJSON(t *testing.T)
 	if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
 		t.Fatalf("expected Content-Type application/json; charset=utf-8, got %q", got)
 	}
-	expectedBody := `{"error":{"code":"service_unavailable","message":"Service readiness check failed"}}`
+	expectedBody := `{"error":{"code":"service_unavailable","message":"Service health check failed"}}`
 	if got := rec.Body.String(); got != expectedBody {
 		t.Fatalf("expected body %s, got %s", expectedBody, got)
 	}

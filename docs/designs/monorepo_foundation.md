@@ -23,12 +23,11 @@ flowchart LR
             FEInfra["infrastructure (HttpHealthGateway + Pure Mapper)"]
         end
 
-        subgraph BackendDev["backend/auth-server (Go 1.23+ net/http :8080)"]
+        subgraph BackendDev["backend/auth-server (Go 1.27.5 net/http :8080)"]
             BECmd["cmd/server (Composition Root / Config Load)"]
             BEPres["presentation/http (ServeMux Router / DTO)"]
             BEUseCase["usecase (HealthUseCase)"]
-            BEDomain["domain (Ports / Models)"]
-            BEInfra["infrastructure/health (StaticReadinessChecker)"]
+            BEDomain["domain (HealthStatus / HealthUseCase / Pinger)"]
         end
 
         subgraph DockerCompose["deploy/docker-compose.yml"]
@@ -42,10 +41,8 @@ flowchart LR
 
     BEPres --> BEUseCase
     BEUseCase --> BEDomain
-    BEInfra -.->|"implements"| BEDomain
     BECmd -->|"DI Wiring"| BEPres
     BECmd -->|"DI Wiring"| BEUseCase
-    BECmd -->|"DI Wiring"| BEInfra
 
     FEInfra -->|"Vite Proxy (/api, /healthz -> 127.0.0.1:8080)"| BEPres
     EnvFile -.->|"docker compose --env-file"| PG
@@ -73,6 +70,7 @@ flowchart TD
 
 - **依存方向の厳格化**: すべてのソースコード依存は内側（`Domain`）へ向かう。`Domain` 層は外部フレームワーク・HTTP・DB・ブラウザ DOM に一切依存しない。
 - **I/O と変換ロジックの分離**: `Infrastructure` 層および境界層では、ネットワーク通信（I/O）と DTO ⇔ ドメインモデルの変換処理（純粋関数）を分離し、巨大な通信モックなしで変換契約を単体テスト可能とする。
+- **Backend 初期構成における一時実装の扱い（KISS）**: 初期構築時点の DB 未接続事情のために `HealthUseCase` の公開契約（可変長や `nil` 許容等）を広げず、単一の `domain.Pinger` を受け取る本番同一の最小契約を維持する。DB 導入前の一時的な `domain.Pinger` 実装は `internal/infrastructure/` に不要な公開パッケージを増やさず、Composition Root (`cmd/server/main.go`) 内の非公開一時型（`temporaryPinger`）として最小限に閉じ込め、PostgreSQL 導入時に `*pgxpool.Pool` へ差し替えて削除する。
 
 ---
 
@@ -90,7 +88,7 @@ fido2-playground/
 ├── .gitignore                                   # 機密情報・生成物・一時ファイル除外定義
 ├── backend/
 │   └── auth-server/
-│       ├── go.mod                               # module fido2-playground/backend/auth-server
+│       ├── go.mod                               # module fido2-playground/backend/auth-server (go 1.27.5)
 │       ├── cmd/
 │       │   └── server/
 │       │       └── main.go                      # 設定ロード・DI 配線・HTTP 起動・Graceful Shutdown
@@ -98,8 +96,6 @@ fido2-playground/
 │           ├── config/                          # 環境変数からの厳格な設定ロード（Fail-fast）
 │           ├── domain/                          # ドメインモデル & Port Interface
 │           ├── usecase/                         # アプリケーションユースケース
-│           ├── infrastructure/
-│           │   └── health/                      # ReadinessChecker 初期実装
 │           └── presentation/
 │               └── http/                        # 標準 net/http ルーター・Handler・DTO 変換
 ├── frontend/
@@ -155,10 +151,11 @@ fido2-playground/
 
 ## 3. レイヤー別インターフェース・型定義
 
-### 3.1 Backend: `backend/auth-server` (Go 1.23+)
+### 3.1 Backend: `backend/auth-server` (Go 1.27.5)
 
+- **Go バージョン**: `Go 1.27.5`（`go.mod` に `go 1.27.5` を指定し、最新安定版ツールチェーンに準拠する）
 - **Go Module 名**: `fido2-playground/backend/auth-server`
-- **外部依存方針**: 初期骨格ではサードパーティライブラリを導入せず、Go 標準ライブラリのみで Clean Architecture 4 層を構成する。
+- **外部依存方針**: 初期骨格ではサードパーティライブラリを導入せず、Go 標準ライブラリのみで Clean Architecture の責務境界を構成する。
 
 #### (1) Config 層 (`internal/config`)
 `.env` ファイルの独自パースや暗黙のデフォルト値フォールバックは一切行わず、プロセス環境変数注入のみを前提とし、欠落・型不正時は即座に `ErrInvalidConfig` を返却する（Fail-fast）。
@@ -186,7 +183,7 @@ func Load(lookup EnvLookup) (Config, error)
 ```
 
 #### (2) Domain 層 (`internal/domain`)
-HTTP や DB の詳細を一切含まない純粋なドメイン型と Port Interface を定義する。
+HTTP や DB の詳細を一切含まない純粋なドメイン型と Port Interface を定義する。外部依存先の疎通確認ポートは Go の標準慣用（単一メソッドの動詞 + `-er`）に従い `Pinger` と命名する。
 
 ```go
 package domain
@@ -198,8 +195,9 @@ type HealthStatus struct {
 	Service string // "auth-server"
 }
 
-type ReadinessChecker interface {
-	CheckReadiness(ctx context.Context) error
+// Pinger represents an external dependency whose reachability can be probed via Ping.
+type Pinger interface {
+	Ping(ctx context.Context) error
 }
 
 type HealthUseCase interface {
@@ -207,27 +205,21 @@ type HealthUseCase interface {
 }
 ```
 
-#### (3) UseCase 層 (`internal/usecase`) & Infrastructure 層 (`internal/infrastructure/health`)
+#### (3) UseCase 層 (`internal/usecase`)
+単一の `domain.Pinger` を受け取り、`Check` 実行時に `pinger.Ping(ctx)` を呼び出してエラー時は即座に伝播する（Fail-fast）。
+
+- DB 未接続の初期段階であっても UseCase の契約を可変長や `nil` 許容へ広げず、PostgreSQL 導入後の本番契約（`*pgxpool.Pool` が `Ping(ctx context.Context) error` をネイティブに満たすためラッパー不要で直接注入）と同一の最小インターフェースを維持する。
 
 ```go
 package usecase
 
 import "fido2-playground/backend/auth-server/internal/domain"
 
-func NewHealthUseCase(checker domain.ReadinessChecker) domain.HealthUseCase
-```
-
-```go
-package health
-
-import "fido2-playground/backend/auth-server/internal/domain"
-
-// NewStaticReadinessChecker provides the initial ReadinessChecker before PostgreSQL pool wiring.
-func NewStaticReadinessChecker() domain.ReadinessChecker
+func NewHealthUseCase(pinger domain.Pinger) domain.HealthUseCase
 ```
 
 #### (4) Presentation 層 (`internal/presentation/http`)
-[api_response_contract.md](./api_response_contract.md) に準拠した DTO 型、純粋変換関数、および Go 1.23 標準 `http.NewServeMux()` ベースのルーターを公開する。
+[api_response_contract.md](./api_response_contract.md) に準拠した DTO 型、純粋変換関数、および Go 1.27.5 標準 `http.NewServeMux()` ベースのルーターを公開する。
 
 ```go
 package http
@@ -264,7 +256,7 @@ func NewRouter(deps RouterDeps) http.Handler
 
 #### (5) エントリポイント (`cmd/server/main.go`)
 - `config.Load(os.LookupEnv)` を実行し、エラー時は標準エラー出力へ記録して終了コード `1` で即座に終了する。
-- `StaticReadinessChecker` → `HealthUseCase` → `NewRouter` を配線し、`ReadHeaderTimeout` を設定した `http.Server` を `:<AppPort>` で起動する。
+- DB 接続前の一時的な `domain.Pinger` 実装として `cmd/server/main.go` 内に非公開型 `temporaryPinger`（`Ping` で `nil` を返す）を配置し、`usecase.NewHealthUseCase(temporaryPinger{})` → `NewRouter` を配線する（PostgreSQL 導入時に `*pgxpool.Pool` へ差し替えて `temporaryPinger` を削除する）。`ReadHeaderTimeout` を設定した `http.Server` を `:<AppPort>` で起動する。
 - `SIGINT` / `SIGTERM` 受信時に `server.Shutdown` による Graceful Shutdown を行う。
 
 ---
@@ -432,7 +424,7 @@ export function App(props: AppProps): JSX.Element;
 | Method & Path | 状態 | Status | Response Header | Response Body JSON |
 | :--- | :--- | :---: | :--- | :--- |
 | `GET /healthz` | 正常稼働時 | `200` | `Content-Type: application/json; charset=utf-8` | `{"status":"ok","service":"auth-server"}` |
-| `GET /healthz` | Readiness 異常時 | `503` | `Content-Type: application/json; charset=utf-8` | `{"error":{"code":"service_unavailable","message":"Service readiness check failed"}}` |
+| `GET /healthz` | ヘルスチェック異常時 | `503` | `Content-Type: application/json; charset=utf-8` | `{"error":{"code":"service_unavailable","message":"Service health check failed"}}` |
 
 ---
 
@@ -452,12 +444,11 @@ Engineer Agent は以下の全出力パターンを過不足なく検証する�
 | **Config** | `config.Load` | `WEBAUTHN_RP_ID` にスキーム（`https://`）またはポート（`:8080`）が含まれる | `errors.Is(err, config.ErrInvalidConfig) == true` | 定義済みエラー |
 | **Config** | `config.Load` | `WEBAUTHN_RP_ORIGINS` に空要素または `http(s)://` 以外の要素が含まれる | `errors.Is(err, config.ErrInvalidConfig) == true` | 定義済みエラー |
 | **Config** | `config.Load` | `COOKIE_SECURE` が `"true"` / `"false"` 以外の文字列（例: `"1"`, `"yes"`） | `errors.Is(err, config.ErrInvalidConfig) == true` | 定義済みエラー |
-| **Infrastructure** | `StaticReadinessChecker.CheckReadiness` | 任意の `context.Context` | `nil` を返す | 正常系 |
-| **UseCase** | `HealthUseCase.Check` | `ReadinessChecker` が `nil` を返す | `domain.HealthStatus{Status: "ok", Service: "auth-server"}` かつ `err == nil` | 正常系 |
-| **UseCase** | `HealthUseCase.Check` | `ReadinessChecker` がエラーを返す | 非 `nil` のエラーを伝播して返す | 定義済みエラー |
+| **UseCase** | `HealthUseCase.Check` | 注入した `domain.Pinger.Ping` が `nil` を返す | `domain.HealthStatus{Status: "ok", Service: "auth-server"}` かつ `err == nil` | 正常系 |
+| **UseCase** | `HealthUseCase.Check` | 注入した `domain.Pinger.Ping` がエラーを返す | 非 `nil` のエラーを伝播して返す | 定義済みエラー |
 | **Presentation** | `ToHealthResponseDTO` | `domain.HealthStatus{Status: "ok", Service: "auth-server"}` | `HealthResponseDTO{Status: "ok", Service: "auth-server"}` を返す | 正常系 |
 | **Presentation** | `NewRouter` (`GET /healthz`) | `HealthUseCase.Check` が正常完了する | HTTP `200`、`Content-Type: application/json; charset=utf-8`、JSON `{"status":"ok","service":"auth-server"}` | 正常系 |
-| **Presentation** | `NewRouter` (`GET /healthz`) | `HealthUseCase.Check` がエラーを返す | HTTP `503`、`Content-Type: application/json; charset=utf-8`、JSON `{"error":{"code":"service_unavailable","message":"Service readiness check failed"}}` | 定義済みエラー |
+| **Presentation** | `NewRouter` (`GET /healthz`) | `HealthUseCase.Check` がエラーを返す | HTTP `503`、`Content-Type: application/json; charset=utf-8`、JSON `{"error":{"code":"service_unavailable","message":"Service health check failed"}}` | 定義済みエラー |
 
 ### 5.2 Frontend (`frontend`) Unit Test 契約
 

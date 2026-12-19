@@ -1,3 +1,3 @@
 module fido2-playground/backend/auth-server
 
-go 1.23
+go 1.27.5

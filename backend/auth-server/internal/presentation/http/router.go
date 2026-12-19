@@ -43,7 +43,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 			writeJSON(w, http.StatusServiceUnavailable, ErrorResponseDTO{
 				Error: ErrorDetailDTO{
 					Code:    "service_unavailable",
-					Message: "Service readiness check failed",
+					Message: "Service health check failed",
 				},
 			})
 			return
