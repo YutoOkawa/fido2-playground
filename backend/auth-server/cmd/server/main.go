@@ -13,6 +13,7 @@ import (
 
 	"fido2-playground/backend/auth-server/internal/config"
 	"fido2-playground/backend/auth-server/internal/infrastructure/postgres"
+	infrawebauthn "fido2-playground/backend/auth-server/internal/infrastructure/webauthn"
 	presentationhttp "fido2-playground/backend/auth-server/internal/presentation/http"
 	"fido2-playground/backend/auth-server/internal/usecase"
 	"fido2-playground/backend/auth-server/migrations"
@@ -52,9 +53,35 @@ func run(logger *log.Logger) error {
 	}
 	cancelStartup()
 
+	registrationProvider, err := infrawebauthn.NewRegistrationProvider(infrawebauthn.Config{
+		RPID:          cfg.WebAuthnRPID,
+		RPDisplayName: cfg.WebAuthnRPDisplayName,
+		RPOrigins:     cfg.WebAuthnRPOrigins,
+		Timeout:       usecase.DefaultRegistrationChallengeTTL,
+	})
+	if err != nil {
+		return fmt.Errorf("webauthn initialization error: %w", err)
+	}
+
+	userRepo := postgres.NewUserRepository(pool)
+	credentialRepo := postgres.NewCredentialRepository(pool)
+	challengeRepo := postgres.NewChallengeRepository(pool)
+	authEventRepo := postgres.NewAuthEventRepository(pool)
+
 	healthUseCase := usecase.NewHealthUseCase(pool)
+	registrationUseCase := usecase.NewRegistrationUseCase(usecase.RegistrationUseCaseDeps{
+		Users:        userRepo,
+		Credentials:  credentialRepo,
+		Challenges:   challengeRepo,
+		AuthEvents:   authEventRepo,
+		Provider:     registrationProvider,
+		Now:          time.Now,
+		ChallengeTTL: usecase.DefaultRegistrationChallengeTTL,
+	})
+
 	router := presentationhttp.NewRouter(presentationhttp.RouterDeps{
-		HealthUseCase: healthUseCase,
+		HealthUseCase:       healthUseCase,
+		RegistrationUseCase: registrationUseCase,
 	})
 
 	server := &http.Server{
