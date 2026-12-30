@@ -1,4 +1,4 @@
-.PHONY: db-up db-down db-destroy build-backend test-backend build-frontend test-frontend dev-backend dev-frontend build test check
+.PHONY: db-up db-down db-destroy build-backend test-backend test-backend-integration build-frontend test-frontend dev-backend dev-frontend build test check
 
 db-up:
 	@test -f .env || { echo "Error: .env file is required (copy from .env.example)" >&2; exit 1; }
@@ -17,6 +17,9 @@ build-backend:
 
 test-backend:
 	cd backend/auth-server && go test -race ./...
+
+test-backend-integration:
+	cd backend/auth-server && go test -race -tags=integration -count=1 ./internal/infrastructure/postgres/...
 
 build-frontend:
 	cd frontend && npm run build
