@@ -14,6 +14,8 @@ const (
 	CeremonyTypeAuthenticationUsernamed    = "authentication_usernamed"
 	CeremonyTypeStepUp                     = "step_up"
 
+	AuthEventTypeRegisterFinish = "register_finish"
+
 	AuthEventStatusSuccess = "success"
 	AuthEventStatusFailure = "failure"
 )

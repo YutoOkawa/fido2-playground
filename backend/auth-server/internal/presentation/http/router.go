@@ -32,7 +32,8 @@ func ToHealthResponseDTO(status domain.HealthStatus) HealthResponseDTO {
 }
 
 type RouterDeps struct {
-	HealthUseCase domain.HealthUseCase
+	HealthUseCase       domain.HealthUseCase
+	RegistrationUseCase domain.RegistrationUseCase
 }
 
 func NewRouter(deps RouterDeps) http.Handler {
@@ -51,6 +52,11 @@ func NewRouter(deps RouterDeps) http.Handler {
 
 		writeJSON(w, http.StatusOK, ToHealthResponseDTO(status))
 	})
+
+	regHandler := newRegistrationHandler(deps.RegistrationUseCase)
+	mux.HandleFunc("POST /api/auth/register/begin", regHandler.handleBegin)
+	mux.HandleFunc("POST /api/auth/register/finish", regHandler.handleFinish)
+
 	return mux
 }
 
